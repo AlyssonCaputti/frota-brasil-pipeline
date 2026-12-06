@@ -1,113 +1,123 @@
-# Decisions
+# Decisões
 
-The why behind the choices that aren't obvious from the code.
+O porquê das escolhas que o código não deixa óbvio.
 
-## Scope
+## Escopo
 
-- **Municipality grain.** It's the finest SENATRAN publishes and costs nothing
-  to keep; the marts roll up when needed.
-- **Cars and light commercials only**, filtered by the FIPE whitelist (see
-  [pipeline.md](pipeline.md)), since the dump has no vehicle type.
-- **Partial specs, said out loud.** Power only exists when FIPE's version name
-  has "Ncv" (~48%). I ship what free sources give and document the gap.
+- **Grão de município.** É o mais fino que o SENATRAN publica e não custa nada
+  manter. Os marts agregam quando precisa.
+- **Só carros e comerciais leves**, filtrados pela lista da FIPE (veja
+  [pipeline.md](pipeline.md)), porque o dump não tem tipo de veículo.
+- **Specs parciais, dito em voz alta.** A potência só existe quando o nome da
+  versão na FIPE tem "Ncv" (~48%). Entrego o que as fontes gratuitas dão e
+  documento a lacuna.
 
-## One month = one partition
+## Um mês = uma partição
 
-Every step treats a month as the unit: the load deletes and reinserts one
-`mes_referencia`, the marts replace whole months, BigQuery partitions by month.
-Reloading a month is idempotent end to end. No index on `mes_referencia`: low
-cardinality, and it would slow `COPY` more than it helps the monthly delete.
+Todas as etapas tratam o mês como unidade. A carga apaga e reinsere um
+`mes_referencia`, os marts substituem meses inteiros e o BigQuery particiona
+por mês. Recarregar um mês é idempotente de ponta a ponta. Não há índice em
+`mes_referencia`: a cardinalidade é baixa e ele atrasaria o `COPY` mais do que
+ajudaria o delete mensal.
 
-## Raw lands as text
+## O raw chega como texto
 
-Everything in `raw` is a string. Casting at load time means deciding the schema
-before looking at the data; dbt staging does it with validation instead.
+Tudo no `raw` é string. Converter tipo na carga é decidir o schema antes de
+olhar o dado. O staging do dbt faz isso com validação.
 
-## The monthly DAG asks for the newest month
+## A DAG mensal pergunta qual é o mês mais novo
 
-SENATRAN publishes with a variable lag. Deriving the month from the run date
-would either point at a month that isn't out yet or skip one. The DAG asks CKAN
-for the newest published month and passes it explicitly to download, load and
-`dbt run --vars`. A rerun redoes the same month without duplicates.
+O SENATRAN publica com atraso variável. Deduzir o mês pela data da execução
+apontaria para um mês que ainda não saiu ou pularia um. A DAG pergunta ao CKAN
+qual é o mês publicado mais novo e passa esse mês explicitamente para o
+download, a carga e o `dbt run --vars`. Rodar de novo refaz o mesmo mês sem
+duplicar.
 
-## Parquet as cold storage, PySpark as the converter
+## Parquet como armazenamento frio, PySpark como conversor
 
-One month of TXT is ~1.1 GB; across the seven months of 2026 Parquet is
-**18x smaller** (7.80 GB → 0.43 GB), because the columns repeat a lot.
+Um mês de TXT tem ~1,1 GB. Nos sete meses de 2026 o Parquet ficou **18x
+menor** (7,80 GB → 0,43 GB), porque as colunas se repetem muito.
 
-PySpark is the production converter. Measured on April/2026 (22.4M rows):
+O PySpark é o conversor de produção. Medido em abril/2026 (22,4 milhões de
+linhas):
 
-| | Time |
+| | Tempo |
 |---|---|
-| `to_parquet.py` (pyarrow, single-threaded CSV parsing) | 105s |
-| Spark `local[*]` (28 cores) | 20–30s |
+| `to_parquet.py` (pyarrow, leitura do CSV em uma thread) | 105s |
+| Spark `local[*]` (28 núcleos) | 20–30s |
 | Spark `local[2]` | 72s |
 
-The win comes from parallel CSV parsing, not from Spark being magic; on two
-cores the JVM startup eats most of it. Two lessons:
+O ganho vem da leitura do CSV em paralelo, não de mágica do Spark. Com dois
+núcleos a subida da JVM come quase tudo. Duas lições:
 
-- Forcing one output file with `coalesce(1)` serialized the write and made Spark
-  slower than the baseline (132s). I kept Spark's directory of part-files and
-  made the reader (`pyarrow.dataset`) accept both layouts.
-- With `DROPMALFORMED`, `df.count()` doesn't parse columns, so it never drops
-  anything and reported 0 malformed rows. I now count what was actually written.
+- Forçar um arquivo só com `coalesce(1)` serializou a escrita e deixou o Spark
+  mais lento que a linha de base (132s). Mantive a pasta de part-files do Spark
+  e fiz o leitor (`pyarrow.dataset`) aceitar os dois formatos.
+- Com `DROPMALFORMED`, o `df.count()` não lê as colunas. Então ele nunca
+  descartava nada e reportava 0 linhas malformadas. Agora conto o que foi de
+  fato gravado.
 
-Both converters write to a temporary path and swap at the end, strip values,
-and abort above 0.5% malformed rows. A broken conversion never replaces a good
-Parquet, and the limit applies whether the month comes from TXT or Parquet.
+Os dois conversores gravam num caminho temporário e trocam no fim, tiram
+espaços dos valores e abortam acima de 0,5% de linhas malformadas. Uma
+conversão quebrada nunca substitui um Parquet bom, e o limite vale tanto para
+mês vindo de TXT quanto de Parquet.
 
-`to_parquet.py` stays as the no-JVM fallback and the benchmark baseline.
+O `to_parquet.py` continua como alternativa sem JVM e como linha de base do
+benchmark.
 
-## Resumable downloads
+## Downloads retomáveis
 
-The portal accepts `Range` and answers `206`. The 265 MB months of 2018–2019
-drop every ~100 MB, so restarting from zero never finished; resuming did
-(56 → 111 → 168 → 266 MB). The first attempt always starts clean, since a stale
-partial could belong to an older version of the file.
+O portal aceita `Range` e responde `206`. Os meses de 265 MB de 2018–2019 caem
+a cada ~100 MB, então recomeçar do zero nunca terminava. Retomar terminou
+(56 → 111 → 168 → 266 MB). A primeira tentativa sempre começa limpa, porque um
+download parcial antigo pode ser de uma versão anterior do arquivo.
 
-## 2020 is the floor
+## 2020 é o piso
 
-The yearly zips hold `.mdb` (2013–14), `.rar` (2015–17) and `.accdb` (2018–19).
-I tried reading the 2 GB `.accdb` of January/2019: `access-parser` used 5.8 GB of
-RAM without finishing, and ODBC doesn't expose the GUID-named data table. The
-next attempt should be `mdb-export` from mdbtools on Linux.
+Os zips anuais trazem `.mdb` (2013–14), `.rar` (2015–17) e `.accdb` (2018–19).
+Tentei ler o `.accdb` de 2 GB de janeiro/2019: o `access-parser` usou 5,8 GB de
+RAM sem terminar, e o ODBC não expõe a tabela de dados com nome de GUID. A
+próxima tentativa deve ser o `mdb-export` do mdbtools no Linux.
 
-## Backfill one month at a time
+## Backfill um mês por vez
 
-31 months in `raw` would be 60+ GB. `backfill.py` loads a month, runs the marts
-for that month, then removes it from `raw`. Peak disk is one month; the marts
-keep the history. That's why `mart_frota_municipio` refuses a plain
-`--full-refresh`: rebuilding it from an emptied `raw` would wipe history.
+31 meses no `raw` dariam mais de 60 GB. O `backfill.py` carrega um mês, roda os
+marts daquele mês e depois tira o mês do `raw`. O pico de disco é um mês e os
+marts guardam o histórico. Por isso o `mart_frota_municipio` recusa um
+`--full-refresh` simples: refazer a partir de um `raw` esvaziado apagaria o
+histórico.
 
-## Cross-dialect SQL
+## SQL entre dialetos
 
-The first real run on BigQuery failed on Postgres-only syntax: `unaccent`,
-regex flags, `~`, `regexp_match(...)[1]`, `percentile_cont ... within group`,
-`filter (where ...)`, `::numeric`. Each difference now lives in one macro with a
-branch per dialect (`macros/norm_txt.sql`). Two fixes from the audit:
+A primeira execução real no BigQuery falhou em sintaxe que só existe no
+Postgres: `unaccent`, flags de regex, `~`, `regexp_match(...)[1]`,
+`percentile_cont ... within group`, `filter (where ...)`, `::numeric`. Cada
+diferença agora vive numa macro com um ramo por dialeto
+(`macros/norm_txt.sql`). Duas correções vieram da auditoria:
 
-- Postgres reads `\b` as backspace, not a word boundary, so `ev\b` never matched.
-  Fuel is now matched on the normalized name (`' EV '`), same on both engines.
-- `model_base` turned HR-V, WR-V and ZR-V into "CRV". It now glues the tokens
-  back (`HR V` → `HRV`). Both cases have unit tests.
+- O Postgres lê `\b` como backspace, não como fronteira de palavra, então
+  `ev\b` nunca casava. O combustível agora é casado no nome normalizado
+  (`' EV '`), igual nos dois bancos.
+- O `model_base` transformava HR-V, WR-V e ZR-V em "CRV". Agora ele junta os
+  tokens de novo (`HR V` → `HRV`). Os dois casos têm teste unitário.
 
-## De-para fan-out
+## Duplicação no de-para
 
-`de_para_marca` has keys that collide after normalization (`M.BENZ`/`M BENZ`).
-The join duplicated those rows (23.2M out of 22.4M in `stg_frota`). It never
-reached the totals only because Mercedes-Benz doesn't pass the FIPE whitelist.
-The join now uses a `distinct` view of the seed, and a test fails if two keys
-ever collide into different brands.
+O `de_para_marca` tem chaves que colidem depois da normalização
+(`M.BENZ`/`M BENZ`). O join duplicava essas linhas (23,2 milhões contra 22,4
+milhões no `stg_frota`). Só não chegou aos totais porque a Mercedes-Benz não
+passa no filtro da FIPE. O join agora usa uma view `distinct` do seed, e um
+teste falha se duas chaves colidirem em marcas diferentes.
 
 ## BigQuery Sandbox
 
-Real project, no billing. Two limits: partitions older than 60 days are dropped
-(historical marts build empty) and there's no `DELETE`. The views match Postgres
-row for row, which proves the SQL; the empty marts are a free-tier limit. The
-test `assert_meses_do_raw_nos_marts` makes that visible instead of passing
-trivially.
+Projeto real, sem faturamento. Dois limites: partições com mais de 60 dias são
+apagadas (os marts históricos ficam vazios) e não existe `DELETE`. As views
+batem com o Postgres linha a linha, o que prova o SQL. Os marts vazios são
+limite do nível gratuito. O teste `assert_meses_do_raw_nos_marts` deixa isso
+visível em vez de passar sem testar nada.
 
-## Why dbt
+## Por que dbt
 
-The normalization used to be pandas. In dbt it's versioned SQL with lineage and
-tests on the assumptions.
+A normalização era em pandas. No dbt ela virou SQL versionado, com linhagem e
+testes sobre as premissas.

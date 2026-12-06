@@ -1,15 +1,15 @@
-# Sample data
+# Dados de amostra
 
-Committed so the pipeline runs without the full 1.2 GB download.
+Ficam no repositório para o pipeline rodar sem o download completo de 1,2 GB.
 
 ## `senatran_frota_sample.csv`
 
-~75k rows sampled from the real April/2026 SENATRAN municipality dump
-(1-in-N row sampling across the file, so all 27 UFs show up). Same schema and
-same messiness as the real thing — including a few `Sem Informação` rows in the
-UF/year columns, which the pipeline has to handle.
+~75 mil linhas amostradas do dump real de municípios do SENATRAN de abril/2026
+(uma linha a cada N ao longo do arquivo, então as 27 UFs aparecem). Mesmo
+schema e a mesma bagunça do original, inclusive algumas linhas `Sem Informação`
+nas colunas de UF e ano, que o pipeline precisa tratar.
 
 ## `fipe_catalogo.json`
 
-Cached response of the FIPE brand/model/version catalog (the real API output).
-Used as the offline source for the FIPE extractor when `USE_SAMPLE=1`.
+Resposta em cache do catálogo de marcas, modelos e versões da FIPE (saída real
+da API). É a fonte offline do extrator da FIPE quando `USE_SAMPLE=1`.

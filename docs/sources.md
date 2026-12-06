@@ -1,40 +1,41 @@
-# Data sources
+# Fontes de dados
 
-## 1. SENATRAN — fleet count
+## 1. SENATRAN — contagem da frota
 
 Portal: `dados.transportes.gov.br` (CKAN).
 
-- Dataset id: `registro-nacional-de-veiculos-automotores-renavam`
-- Resource used: `i_frota_por_uf_municipio_marca_e_modelo_ano_abril_2026.zip`
-  - 128 MB zip -> ~1.14 GB TXT
-  - UTF-8, `;` separator, ~22.4M rows, 133.8M vehicles
-  - columns: `UF | Município | Marca Modelo | Ano Fabricação Veículo CRV | Qtd. Veículos`
+- Id do dataset: `registro-nacional-de-veiculos-automotores-renavam`
+- Recurso usado: `i_frota_por_uf_municipio_marca_e_modelo_ano_abril_2026.zip`
+  - zip de 128 MB -> TXT de ~1,14 GB
+  - UTF-8, separador `;`, ~22,4 milhões de linhas, 133,8 milhões de veículos
+  - colunas: `UF | Município | Marca Modelo | Ano Fabricação Veículo CRV | Qtd. Veículos`
 
-The file URL changes every month, so I resolve it through CKAN
-(`package_show`), which lists every published month in one call:
+A URL do arquivo muda todo mês, então eu descubro ela pelo CKAN
+(`package_show`), que lista todos os meses publicados numa chamada só:
 
 ```
 GET https://dados.transportes.gov.br/api/3/action/package_show?id=registro-nacional-de-veiculos-automotores-renavam
 ```
 
-### Validation file
+### Arquivo de validação
 
-`Frota_por_uf_e_tipo_de_veiculo_Abril_2026.xlsx` (fleet by UF and vehicle type)
-is used to sanity-check total coverage of the classified light-vehicle fleet.
+O `Frota_por_uf_e_tipo_de_veiculo_Abril_2026.xlsx` (frota por UF e tipo de
+veículo) serve para conferir a cobertura total da frota de veículos leves
+classificada.
 
-## 2. FIPE — technical specs
+## 2. FIPE — ficha técnica
 
-Free API (parallelum): `https://parallelum.com.br/fipe/api/v1/carros`
+API gratuita (parallelum): `https://parallelum.com.br/fipe/api/v1/carros`
 
-Gives brand -> model -> version. Engine / fuel / power are parsed out of the
-version name string (FIPE does not expose them as separate fields). ~107 brands,
-~7.3k versions.
+Traz marca -> modelo -> versão. Motor, combustível e potência saem do texto do
+nome da versão (a FIPE não expõe esses campos separados). São ~107 marcas e
+~7,3 mil versões.
 
-> SENATRAN does not publish technical specs per model; FIPE does not publish
-> fleet counts. The whole point of the project is joining the two.
+> O SENATRAN não publica ficha técnica por modelo. A FIPE não publica contagem
+> de frota. O projeto existe para juntar as duas.
 
-## 3. Wheel / tyre size
+## 3. Medida de roda e pneu
 
-`jantes-e-pneus.com/size/{brand}/{model}/{year}/` — OEM wheel/tyre size.
-Has anti-bot (403/405/429 on bursts), so coverage is partial. Not part of the
-core dbt flow.
+`jantes-e-pneus.com/size/{brand}/{model}/{year}/` — medida original de roda e
+pneu. Tem proteção contra robô (403/405/429 em rajadas), então a cobertura é
+parcial. Não faz parte do fluxo principal do dbt.
