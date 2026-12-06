@@ -36,3 +36,6 @@ standalone_admin_password.txt
 # os
 .DS_Store
 Thumbs.db
+
+# configuracao local do editor
+.claude/
