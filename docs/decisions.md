@@ -38,7 +38,7 @@ duplicar.
 Um mês de TXT tem ~1,1 GB. Nos sete meses de 2026 o Parquet ficou **18x
 menor** (7,80 GB → 0,43 GB), porque as colunas se repetem muito.
 
-O PySpark é o conversor de produção. Medido em abril/2026 (22,4 milhões de
+O PySpark é o conversor de produção. Sobre o dump de abril/2026 (22,4 milhões de
 linhas):
 
 | | Tempo |
